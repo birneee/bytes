@@ -377,12 +377,17 @@ impl Bytes {
             return Bytes::new_empty_with_ptr(self.ptr.wrapping_add(begin));
         }
 
-        let mut ret = self.clone();
-
-        ret.len = end - begin;
-        ret.ptr = unsafe { ret.ptr.add(begin) };
-
-        ret
+        // Build the slice from the clone's fields with one write: writing `ptr`
+        // and `len` into the clone would stall its copy to the caller, whose
+        // wider loads can't be forwarded from those narrower stores.
+        let whole = ManuallyDrop::new(self.clone());
+        Bytes {
+            // SAFETY: `begin < end <= self.len()`, checked by `crate::range`
+            ptr: unsafe { whole.ptr.add(begin) },
+            len: end - begin,
+            data: AtomicPtr::new(whole.data.load(Ordering::Relaxed)),
+            vtable: whole.vtable,
+        }
     }
 
     /// Returns a slice of self that is equivalent to the given `subset`.
